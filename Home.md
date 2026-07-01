@@ -7,6 +7,8 @@ Cette documentation remplace l’ancienne doc (archivée dans [docs_archive/2026
 
 Guide de style documentation : [docs/00-STYLE.md](STYLE)
 
+Philosophie du projet : [docs/00-Framework-Philosophy.md](Framework-Philosophy)
+
 ---
 
 ## 🚀 NOUVEAU — Démarrage rapide (5-10 min)
@@ -24,6 +26,7 @@ Puis lis dans cet ordre :
 1. [Compilation & dépendances détaillées](Getting-Started-02-Installation) (si problèmes de build)
 2. [Cycle de vie d'un modèle](User-Guide-02-Model-Lifecycle) (comprendre create/allocate/init/forward)
 3. [API Lua de base](API-Reference-19-Globals) (ce que le runtime injecte)
+4. [Contrat de scripting officiel](API-Reference-00-Scripting-Contract) (spec commune des bridges)
 
 ---
 
@@ -169,8 +172,8 @@ Parcours conseillé si tu reviens sur le projet après plusieurs semaines :
 | `Mimir.Model.dtype()` / dtype setter | [03-API-Reference/10-Model.md](API-Reference-10-Model) |
 | Alias `Mimir.model` (lowercase) | [03-API-Reference/19-Globals.md](API-Reference-19-Globals) |
 | Helpers PonyXL-DDPM (train/val/viz/text2img/vae_scale) | [03-API-Reference/20-Lua-API-Cpp-Mapping.md](API-Reference-20-Lua-API-Cpp-Mapping) |
-| Nouveaux templates : `template_pipeline_only.lua` + `template_pipeline_args.lua` | [scripts/README.md](https://github.com/Troperlion/mimir-framework/blob/main/scripts/README.md) |
-| pipeline_api.lua : dtype robuste (Mimir.model / Mimir.Model) | [scripts/README.md](https://github.com/Troperlion/mimir-framework/blob/main/scripts/README.md) |
+| Nouveaux templates : `template_pipeline_only.lua` + `template_pipeline_args.lua` | [scripts/README.md](https://github.com/Troperlion/mimir-framework/blob/develop/scripts/README.md) |
+| pipeline_api.lua : dtype robuste (Mimir.model / Mimir.Model) | [scripts/README.md](https://github.com/Troperlion/mimir-framework/blob/develop/scripts/README.md) |
 | Détection hardware au démarrage (AVX2/FMA/F16C/BMI2 + CUDA/ROCm) | `bin/mimir --help` |
 
 Pour éviter les confusions avec l’ancienne doc : certains paragraphes parlent encore de fonctionnalités “nouvelles en v3.0”. Lis cela comme “introduit dans la branche 3.0, toujours valable en 3.0.1”, et non comme une indication que la version courante serait restée sur la première release de cette branche.
@@ -227,8 +230,8 @@ Pour éviter les confusions avec l’ancienne doc : certains paragraphes parlent
 
 ## Où est la “vérité” ?
 
-- Contrat API scripting (globals/aliases partagés) : [src/scriptings/ScriptingContext.hpp](https://github.com/Troperlion/mimir-framework/blob/main/src/scriptings/ScriptingContext.hpp)
-- API Lua exportée (implémentation) : [src/scriptings/Lua/luaScripting/LuaScripting.cpp](https://github.com/Troperlion/mimir-framework/blob/main/src/scriptings/Lua/luaScripting/LuaScripting.cpp)
-- Moteur et exécution des layers : [src/Model.cpp](https://github.com/Troperlion/mimir-framework/blob/main/src/Model.cpp)
-- Registre des architectures : [src/Models/Registry/ModelArchitectures.cpp](https://github.com/Troperlion/mimir-framework/blob/main/src/Models/Registry/ModelArchitectures.cpp)
-- Tokenizer/ConditioningEncoder : [src/Tokenizer.cpp](https://github.com/Troperlion/mimir-framework/blob/main/src/Tokenizer.cpp), [src/Encoder.cpp](https://github.com/Troperlion/mimir-framework/blob/main/src/Encoder.cpp)
+- Contrat API scripting (globals/aliases partagés) : [src/scriptings/ScriptingContext.hpp](https://github.com/Troperlion/mimir-framework/blob/develop/src/scriptings/ScriptingContext.hpp)
+- API Lua exportée (implémentation) : [src/scriptings/Lua/luaScripting/LuaScripting.cpp](https://github.com/Troperlion/mimir-framework/blob/develop/src/scriptings/Lua/luaScripting/LuaScripting.cpp)
+- Moteur et exécution des layers : [src/Model.cpp](https://github.com/Troperlion/mimir-framework/blob/develop/src/Model.cpp)
+- Registre des architectures : [src/Models/Registry/ModelArchitectures.cpp](https://github.com/Troperlion/mimir-framework/blob/develop/src/Models/Registry/ModelArchitectures.cpp)
+- Tokenizer/ConditioningEncoder : [src/Tokenizer.cpp](https://github.com/Troperlion/mimir-framework/blob/develop/src/Tokenizer.cpp), [src/Encoder.cpp](https://github.com/Troperlion/mimir-framework/blob/develop/src/Encoder.cpp)
