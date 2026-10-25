@@ -3,12 +3,14 @@
 
 ### General
 - [[Framework Philosophy|Framework-Philosophy]]
+- [[PROJECT STATUS|PROJECT-STATUS]]
 - [[STYLE|STYLE]]
 
 ### Getting Started
 - [[CLI|Getting-Started-03-CLI]]
 - [[GET STARTED|Getting-Started-00-GET-STARTED]]
 - [[Installation|Getting-Started-02-Installation]]
+- [[Learning Paths|Getting-Started-06-Learning-Paths]]
 - [[Quick Start|Getting-Started-01-Quick-Start]]
 - [[Repo Layout|Getting-Started-04-Repo-Layout]]
 - [[Smoketest|Getting-Started-05-Smoketest]]
@@ -22,25 +24,31 @@
 - [[Examples|User-Guide-10-Examples]]
 - [[Inference|User-Guide-05-Inference]]
 - [[Lua Scripting|User-Guide-06-Lua-Scripting]]
+- [[Medical Detection|User-Guide-10-Medical-Detection]]
 - [[Memory|User-Guide-09-Memory]]
 - [[Model Lifecycle|User-Guide-02-Model-Lifecycle]]
+- [[MPK|User-Guide-15-MPK]]
+- [[Show Graph Metrics|User-Guide-16-Show-Graph-Metrics]]
 - [[Tokenizer Encoder|User-Guide-07-Tokenizer-Encoder]]
 - [[Training|User-Guide-04-Training]]
 - [[Transformer GPT|User-Guide-12-Transformer-GPT]]
+- [[VAEConv|User-Guide-14-VAEConv]]
 - [[VAEText|User-Guide-11-VAEText]]
+- [[Viz Backends|User-Guide-17-Viz-Backends]]
 
 ### API Reference
 - [[API Overview|API-Reference-00-API-Overview]]
 - [[Architectures|API-Reference-11-Architectures]]
 - [[Dataset|API-Reference-13-Dataset]]
+- [[Environment Variables|API-Reference-22-Environment-Variables]]
 - [[Globals|API-Reference-19-Globals]]
 - [[IO|API-Reference-21-IO]]
+- [[JavaScript API|API-Reference-21-JavaScript-API]]
 - [[Layers|API-Reference-01-Layers]]
 - [[Layers Module|API-Reference-18-Layers-Module]]
 - [[Lua API Cpp Mapping|API-Reference-20-Lua-API-Cpp-Mapping]]
 - [[Memory|API-Reference-14-Memory]]
 - [[Model|API-Reference-10-Model]]
-- [[NeuroPulse|API-Reference-17-NeuroPulse]]
 - [[Scripting Contract|API-Reference-00-Scripting-Contract]]
 - [[Serialization|API-Reference-02-Serialization]]
 - [[Serialization|API-Reference-16-Serialization]]
@@ -69,7 +77,9 @@
 - [[Tokenizer Encoder Internals|Architecture-Internals-16-Tokenizer-Encoder-Internals]]
 
 ### Advanced
+- [[Colab Benchmarks|Advanced-07-Colab-Benchmarks]]
 - [[Debugging|Advanced-02-Debugging]]
+- [[FPGA iCESugar Pro Runtime Study|Advanced-06-FPGA-iCESugar-Pro-Runtime-Study]]
 - [[GPU Acceleration|Advanced-05-GPU-Acceleration]]
 - [[LLM Readiness|Advanced-03-LLM-Readiness]]
 - [[Performance|Advanced-01-Performance]]
@@ -79,6 +89,8 @@
 - [[Contributing|Contributing-01-Contributing]]
 - [[Extending Models Runtimes And Features|Contributing-03-Extending-Models-Runtimes-And-Features]]
 - [[New Architecture And Tools|Contributing-02-New-Architecture-And-Tools]]
+- [[Publishing GitHub|Contributing-05-Publishing-GitHub]]
+- [[Release Validation|Contributing-08-Release-Validation]]
 - [[Tutorial Add Python Scripting Entry|Contributing-04-Tutorial-Add-Python-Scripting-Entry]]
 
 ### Devs
@@ -88,6 +100,20 @@
 - [[INDEX|Devs-00-INDEX]]
 - [[Runtime Development|Devs-04-Runtime-Development]]
 - [[Scripting System Contract|Devs-05-Scripting-System-Contract]]
+- [[Visualizer Debug Runbook|Devs-07-Visualizer-Debug-Runbook]]
+- [[Visualizer Tips And Features|Devs-06-Visualizer-Tips-And-Features]]
+
+### Tuto
+- [[Cours Framework 3 Etapes|Tuto-01-Cours-Framework-3-Etapes]]
+- [[INDEX|Tuto-00-INDEX]]
+- [[Parcours Complet Framework|Tuto-06-Parcours-Complet-Framework]]
+- [[Tuto Ajouter Modele|Tuto-02-Tuto-Ajouter-Modele]]
+- [[Tuto Ajouter Op|Tuto-05-Tuto-Ajouter-Op]]
+- [[Tuto Coder Script|Tuto-03-Tuto-Coder-Script]]
+- [[Tuto Creer MPK|Tuto-09-Tuto-Creer-MPK]]
+- [[Tuto Modifier Ou Ajouter Runtime|Tuto-04-Tuto-Modifier-Ou-Ajouter-Runtime]]
+- [[Tuto Registre Pipeline Checkpoint|Tuto-08-Tuto-Registre-Pipeline-Checkpoint]]
+- [[Tuto VAEConv Sans Dataset|Tuto-07-Tuto-VAEConv-Sans-Dataset]]
 
 ### docs_archive
 - [[02 14 / docs / Advanced / BENCHMARKS_MIGRATION|docs_archive-02-14-docs-Advanced-BENCHMARKS_MIGRATION]]

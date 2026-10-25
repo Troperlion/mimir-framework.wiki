@@ -1,20 +1,20 @@
-# Framework Philosophy
-
-## Pour qui
-
-Toute personne qui veut comprendre l'ADN du projet en 30 secondes.
-
-## Objectif
+# Philosophie du framework
 
 Expliquer pourquoi Mímir prend ces choix techniques, sans entrer dans les détails d'implémentation.
 
-## Avant de commencer
+**Public concerné :** Toute personne qui veut comprendre l'ADN du projet en 30 secondes.
 
-Rien. Cette page est volontairement très courte.
+> **Prérequis**
+>
+> Rien. Cette page est volontairement très courte.
 
-## Résultat attendu
+## Diagrammes d'explication
 
-Tu sais pourquoi le projet existe tel qu'il est.
+![Vue d'ensemble du framework](graphs/00_framework_overview.svg)
+
+![Architecture en couches](graphs/01_layered_architecture.svg)
+
+![Carte des composants](graphs/02_component_map.svg)
 
 ## Pourquoi ces choix ?
 
@@ -26,3 +26,9 @@ Tu sais pourquoi le projet existe tel qu'il est.
 - Pourquoi un Planner ? Pour separer l'intention metier de l'execution effective.
 - Pourquoi un Runtime independant ? Pour pouvoir changer la couche d'execution sans casser le modele.
 - Pourquoi les architectures sont compilees ? Pour lier les graphs au code, eviter les surprises au runtime et garder des builds deterministes.
+
+## Étapes suivantes
+
+- Consultez l'[index de la documentation](Home).
+- Découvrez les [concepts essentiels](User-Guide-01-Core-Concepts).
+- Étudiez la [vue d'ensemble du moteur](Architecture-Internals-01-Engine-Overview).
