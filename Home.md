@@ -40,9 +40,11 @@ Pour choisir un parcours adapté à votre expérience, consultez les
 [parcours d'apprentissage](Getting-Started-06-Learning-Paths).
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j"$(nproc)"
-./bin/mimir --lua scripts/templates/template_new_model.lua
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DMIMIR_VIZ_BACKEND=NONE -DENABLE_VULKAN=OFF -DENABLE_OPENCL=OFF
+cmake --build build --parallel 2
+MIMIR_EXECUTABLE="$PWD/build/bin/mimir" \
+  ./run_mimir.sh --lua scripts/examples/inspect_vae_conv.lua
 ```
 
 ## Prologue
@@ -71,11 +73,13 @@ cmake --build build -j"$(nproc)"
 - [Registre et builders](Architecture-Internals-19-Models-Registry-And-Builders)
 - [Planification de l'exécution](Architecture-Internals-22-Planning)
 - [Autograd et gradients](Architecture-Internals-13-Autograd-Gradients)
+- [Schémas : contexte, sources et régénération](graphs-README)
 
 ## Les bases
 
 - [Concepts essentiels](User-Guide-01-Core-Concepts)
 - [Données et datasets](User-Guide-03-Data)
+- [Atelier d’annotation de datasets](../annotator/README.md)
 - [Entraînement](User-Guide-04-Training)
 - [Inférence](User-Guide-05-Inference)
 - [Scripting Lua](User-Guide-06-Lua-Scripting)
@@ -86,11 +90,13 @@ cmake --build build -j"$(nproc)"
 - [Scripts et exemples](User-Guide-10-Examples)
 - [Packages d’architecture MPK](User-Guide-15-MPK)
 - [Rapports Show-Graph et métriques](User-Guide-16-Show-Graph-Metrics)
+- [Projection 3D des poids et activations](User-Guide-18-Projection-3D)
 
 ## Modèles
 
 - [Registre des architectures](API-Reference-11-Architectures)
 - [VAE texte](User-Guide-11-VAEText)
+- [Encodeur T5 pour Lumen](User-Guide-16-T5)
 - [Transformer et GPT](User-Guide-12-Transformer-GPT)
 - [Modèles de diffusion](User-Guide-13-Diffusion)
 - [VAE convolutionnel](User-Guide-14-VAEConv)
@@ -103,6 +109,7 @@ cmake --build build -j"$(nproc)"
 - [`Mimir.Model`](API-Reference-10-Model)
 - [`Mimir.Architectures`](API-Reference-11-Architectures)
 - [`Mimir.Layers`](API-Reference-18-Layers-Module)
+- [Catalogue des types de layers](API-Reference-01-Layers)
 - [`Mimir.Tokenizer`](API-Reference-12-Tokenizer)
 - [`Mimir.Dataset`](API-Reference-13-Dataset)
 - [`Mimir.IO`](API-Reference-21-IO)
@@ -112,6 +119,8 @@ cmake --build build -j"$(nproc)"
 - [Sérialisation](API-Reference-02-Serialization)
 - [Variables d'environnement](API-Reference-22-Environment-Variables)
 - [Bridge JavaScript](API-Reference-21-JavaScript-API)
+- [Bridge Rust](API-Reference-23-Rust-API)
+- [Helpers IDE centralisés](../ide/README.md)
 - [Correspondance Lua vers C++](API-Reference-20-Lua-API-Cpp-Mapping)
 
 ## Runtimes et matériel
@@ -124,18 +133,28 @@ cmake --build build -j"$(nproc)"
 - [Développer un runtime](Devs-04-Runtime-Development)
 
 Le routeur essaie les backends disponibles dans cet ordre : ROCm, CUDA,
-Vulkan, OpenCL, puis CPU. Le support déclaré d'une opération ne garantit pas
+Vulkan, OpenCL, TPU si sa session est fournie, puis CPU. Le support déclaré d'une opération ne garantit pas
 qu'elle possède un kernel GPU spécialisé ; les pages runtime distinguent ces
 deux notions.
 
-CPU, Vulkan et OpenCL couvrent 72 types exécutables en forward et 73 en
-backward. [NMS](API-Reference-01-Layers#contrat-de-nms) possède un backward
+La couverture effective dépend du backend, du type de couche et de sa
+configuration. Les [convolutions 3D/4D et variantes SIMD CPU](Architecture-Internals-14-Layers-And-Ops)
+sont décrites avec leurs conventions et leurs vérifications.
+Les [primitives issues de Primer](Architecture-Internals-14-Layers-And-Ops)
+ajoutent 18 types, dont `SquaredReLU`, les réductions par axe, les comparaisons
+min/max et le masque triangulaire. Leurs contrats incluent les gradients, les
+domaines numériques et les conditions de repli CPU ; l’[API Lua des layers](API-Reference-18-Layers-Module)
+permet de les inspecter dans le modèle courant.
+[NMS](API-Reference-01-Layers#contrat-de-nms) possède un backward
 stop-gradient sur CPU, CUDA, Vulkan et OpenCL. Les kernels de référence GPU
 complètent la couverture ; ils ne garantissent pas une amélioration de vitesse.
 
 ## Aller plus loin
 
 - [Performance](Advanced-01-Performance)
+- [Préchargement et conversion anticipée des datasets](API-Reference-13-Dataset#préchargement-en-arrière-plan)
+- [Mesures des projections, attentions et runtimes](Architecture-Internals-Runtime-Dimensions-20261112)
+- [Mesures du lecteur de dataset](Architecture-Internals-Runtime-Dataset-Prefetch-20261112)
 - [Benchmarks Colab : profils, runtimes et mesures](Advanced-07-Colab-Benchmarks)
 - [Débogage et stabilité numérique](Advanced-02-Debugging)
 - [État de préparation LLM](Advanced-03-LLM-Readiness)
@@ -158,7 +177,7 @@ complètent la couverture ; ils ne garantissent pas une amélioration de vitesse
 
 ## Tutoriels
 
-- [Tous les tutoriels](Tuto-00-INDEX)
+- [Tous les tutoriels : cinq niveaux et couverture par aspect](Tuto-00-INDEX)
 - [Le framework en trois étapes](Tuto-01-Cours-Framework-3-Etapes)
 - [Ajouter un modèle](Tuto-02-Tuto-Ajouter-Modele)
 - [Écrire un script Lua](Tuto-03-Tuto-Coder-Script)
@@ -168,8 +187,22 @@ complètent la couverture ; ils ne garantissent pas une amélioration de vitesse
 - [Valider VAEConv sans dataset](Tuto-07-Tuto-VAEConv-Sans-Dataset)
 - [Du registre au checkpoint](Tuto-08-Tuto-Registre-Pipeline-Checkpoint)
 - [Créer et inspecter un package MPK](Tuto-09-Tuto-Creer-MPK)
+- [Installation et configuration](Tuto-10-Tuto-Installation-Configuration)
+- [Données et tokenizer](Tuto-11-Tuto-Donnees-Tokenizer)
+- [Entraînement, validation, reprise et inférence](Tuto-12-Tuto-Entrainement-Validation-Reprise-Inference)
+- [Familles de modèles et workflows](Tuto-13-Tuto-Familles-De-Modeles)
+- [Viz, métriques et diagnostic](Tuto-14-Tuto-Viz-Metriques-Diagnostic)
+- [Mémoire, performances et runtimes](Tuto-15-Tuto-Memoire-Performances-Runtimes)
+- [Compilation, portabilité, AMP et DDP](Tuto-16-Tuto-Compilation-Portabilite-AMP-DDP)
+- [Scripting, exports, tests et contribution](Tuto-17-Tuto-Scripting-Exports-Tests-Contribution)
 
 ## Conventions essentielles
+
+Les architectures DL sont écrites en C/C++ dans une classe dérivée de `Model`.
+Lua et JSON pilotent le modèle ; ils ne définissent pas son graphe. MPK est
+l’alternative expérimentale, encore partielle pour la production. Le
+[contrat des architectures](Devs-08-Architecture-Contract) est commun à
+tous les niveaux des tutoriels.
 
 | Nom | Rôle |
 | --- | --- |
@@ -178,10 +211,10 @@ complètent la couverture ; ils ne garantissent pas une amélioration de vitesse
 | `x` | Sortie principale conventionnelle |
 
 Les sources de vérité sont le
-[registre des architectures](https://github.com/Troperlion/mimir-framework/blob/main/src/Models/Registry/ModelArchitectures.cpp),
-les [bindings Lua](https://github.com/Troperlion/mimir-framework/blob/main/src/scriptings/Lua/luaScripting/LuaScripting.cpp), la
-[classe Model](https://github.com/Troperlion/mimir-framework/blob/main/src/Model.cpp) et les implémentations de
-[runtimes](https://github.com/Troperlion/mimir-framework/blob/main/src/runtimes).
+[registre des architectures](https://github.com/Troperlion/mimir-framework/blob/develop/src/Models/Registry/ModelArchitectures.cpp),
+les [bindings Lua](https://github.com/Troperlion/mimir-framework/blob/develop/src/scriptings/Lua/luaScripting/LuaScripting.cpp), la
+[classe Model](https://github.com/Troperlion/mimir-framework/blob/develop/src/Model.cpp) et les implémentations de
+[runtimes](https://github.com/Troperlion/mimir-framework/blob/develop/src/runtimes).
 
 ## Étapes suivantes
 

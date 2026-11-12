@@ -9,6 +9,9 @@ limites propres à chaque backend sans recompiler le projet.
 - [1) Runtime global et dispatch](#1-runtime-global-et-dispatch)
 - [Configuration JSON `env`](#configuration-json-env)
 - [2) Configuration par backend (CPU/CUDA/ROCM)](#2-configuration-par-backend-cpucudarocm)
+- [Sélection SIMD CPU](#sélection-simd-cpu)
+- [Sessions TPU et FPGA](#sessions-tpu-et-fpga)
+- [Préchargement des datasets](#préchargement-des-datasets)
 - [3) Vulkan/OpenCL (offload Linear/MatMul + Conv2d/ConvTranspose2d)](#3-vulkanopencl-offload-linearmatmul-conv2dconvtranspose2d)
 - [4) Planner et fusion](#4-planner-et-fusion)
 - [4.1) Verbose runtime et cartographie planner](#41-verbose-runtime-et-cartographie-planner)
@@ -68,6 +71,8 @@ plus `omp_set_num_threads()` dans les builds OpenMP.
 | `MIMIR_DISABLE_ROCM` | bool | `0` | Désactive explicitement le runtime ROCm. |
 | `MIMIR_DISABLE_VULKAN` | bool | `0` | Désactive le backend Vulkan Compute. |
 | `MIMIR_DISABLE_OPENCL` | bool | `0` | Désactive le backend OpenCL Compute. |
+| `MIMIR_DISABLE_TPU` | bool | `0` | Désactive la session TPU, même si elle a été demandée. |
+| `MIMIR_DISABLE_FPGA` | bool | `0` | Désactive la détection/session FPGA. |
 
 Notes sur les colonnes allocator (quand `MIMIR_ALLOCATOR_LOG=1`) :
 
@@ -77,7 +82,11 @@ Notes sur les colonnes allocator (quand `MIMIR_ALLOCATOR_LOG=1`) :
 
 ## 2) Configuration par backend (CPU/CUDA/ROCM)
 
-Ces variables sont lues via `RuntimeConfig::fromEnv("CPU"|"CUDA"|"ROCM")`.
+Les suffixes sont lus via `RuntimeConfig::fromEnv("CPU"|"CUDA"|"ROCM")`.
+Les défauts d’activation indiqués dans cette table sont ceux appliqués par
+l’initialisation de `Model` : une construction directe de `RuntimeConfig` ou
+un appel isolé à `fromEnv()` laisse les flags de fast-path à `false` si les
+variables correspondantes sont absentes.
 
 ### Suffixes supportés
 
@@ -107,7 +116,47 @@ Notes CPU:
 Important:
 
 - Il n'existe pas de variable globale `MIMIR_CUDA=1` ou `MIMIR_ROCM=1` dans le code actuel. L'activation se fait par les flags de fast-path (`MIMIR_CUDA_*`, `MIMIR_ROCM_*`) et les kill-switch `MIMIR_DISABLE_*`.
-- Par défaut, les fast-paths sont auto-activés. Pour forcer un mode CPU-only, utilisez `MIMIR_DISABLE_CUDA=1`, `MIMIR_DISABLE_ROCM=1`, `MIMIR_DISABLE_VULKAN=1`, `MIMIR_DISABLE_OPENCL=1`.
+- Par défaut, les fast-paths sont auto-activés. Pour forcer un mode CPU-only,
+  utilisez `MIMIR_DISABLE_CUDA=1`, `MIMIR_DISABLE_ROCM=1`,
+  `MIMIR_DISABLE_VULKAN=1`, `MIMIR_DISABLE_OPENCL=1` et `MIMIR_TPU=0`.
+
+### Sélection SIMD CPU
+
+`MIMIR_CPU_ISA` sélectionne une variante disponible dans le build et supportée
+par le CPU et son OS :
+
+| Valeur | Sélection |
+| --- | --- |
+| `auto` ou absence | meilleure variante disponible |
+| `scalar` | calcul scalaire |
+| `sse2` / `sse` | SSE2 |
+| `avx` / `avx256` | AVX, vecteurs de 256 bits |
+| `avx2` | AVX2 |
+| `avx512` / `avx512f` | AVX512 |
+
+Une valeur inconnue ou indisponible est refusée, sans exécuter une instruction
+non supportée. La sélection est lue une fois ; définissez-la avant le lancement.
+`Model.hardware_caps().simd` permet d'inspecter la variante sélectionnée et les
+sous-capacités détectées. Un flag SSE3, AVX512BW ou F16C détecté n'implique pas
+un kernel indépendant pour chaque opération du framework.
+
+### Sessions TPU et FPGA
+
+| Variable | Défaut | Usage |
+| --- | --- | --- |
+| `MIMIR_TPU` | désactivé | La valeur exacte `1` demande la session JAX/XLA/PJRT sur un vrai device TPU. Une demande indisponible est une erreur. |
+| `MIMIR_TPU_DEVICE` | `0` | Index du device TPU sélectionné par le worker. |
+| `MIMIR_TPU_TARGET` | `auto` | Cible `auto`, `TPU-v5e1` ou `TPU-v6e1`, validée par le worker. |
+| `MIMIR_TPU_PYTHON` | `python3` | Exécutable Python du worker. |
+| `MIMIR_TPU_WORKER` | chemin fourni par le build | Chemin explicite de `src/runtimes/tpu/worker.py`. |
+| `MIMIR_FPGA_IO` | actif si le firmware le permet | La valeur exacte `0` désactive le staging dataset et la conversion/contrôle de checkpoints FPGA. |
+| `MIMIR_FPGA_DEVICE` | tty détecté | Remplacement du chemin tty pour un périphérique identifié par la détection. |
+| `MIMIR_FPGA_SYSFS_ROOT` | `/sys/bus/usb/devices` | Racine sysfs utilisée par la détection FPGA. |
+
+La session TPU actuelle utilise un worker POSIX et les dépendances JAX adaptées.
+FPGA fournit un chemin d'I/O et de diagnostics selon le firmware ; ses couches
+neuronales restent sur CPU/GPU. Ces variables ne constituent pas une preuve
+d'exécution matérielle. `Model.hardware_caps()` expose les états des sessions.
 
 ## 3) Vulkan/OpenCL (offload Linear/MatMul + Conv2d/ConvTranspose2d)
 
@@ -123,22 +172,70 @@ Important:
 
 Notes Vulkan SPIR-V:
 
-- Le build compile aussi `add_forward.comp.spv`, `mul_forward.comp.spv`, `relu_forward.comp.spv`, `conv2d_forward.comp.spv` et `conv_transpose2d_forward.comp.spv`.
-- Ces shaders sont chargés automatiquement depuis `bin/shaders`/`build/shaders` (pas de variable d'environnement dédiée nécessaire pour ces trois kernels).
+- Le build compile les shaders listés par CMake, notamment les opérations
+  pointwise, convolutions 2D/ND et primitives Primer. Cette liste dépasse les
+  seuls kernels Linear/Conv2d.
+- Les shaders sont recherchés dans les emplacements du build et de l'installation,
+  dont `bin/shaders` et `build/shaders`. Le réglage `MIMIR_VULKAN_LINEAR_SPV`
+  remplace spécifiquement le chemin du shader Linear, pas tous les kernels.
 
-## 4) Planner et fusion
+## Préchargement des datasets
 
 | Variable | Type | Défaut | Effet |
 | --- | --- | --- | --- |
-| `MIMIR_ENABLE_PLANNER` | bool | `1` | Active la planification statique d'exécution. |
-| `MIMIR_ENABLE_FUSION` | bool | `1` | Active les chemins de fusion lorsqu'un plan est utilisé. |
-| `MIMIR_ENABLE_FUSION_TRAIN` | bool | `0` | Autorise la fusion `Conv2d+ReLU` en mode `training=true` (opt-in). Les fusions génériques restent inférence-only. |
-| `MIMIR_PLANNER_DUMP` | bool | `0` | Émet un dump de stats planner au premier forward. |
-| `MIMIR_PLANNER_MODE` | texte | `cost` | `legacy`, `static` ou `cost`. Le mode cost peut utiliser les mesures de l’aller-retour hôte. |
-| `MIMIR_PLANNER_COST_MODEL` | bool | `1` | Autorise le modèle de coût et la calibration ; `0` les désactive. |
-| `MIMIR_PLANNER_BUFFER_REUSE` | bool | `1` en mode cost | Autorise la réutilisation des buffers selon les durées de vie du plan. |
-| `MIMIR_PLANNER_AUTOTUNE` | bool | `1` | Calibre les opérations rejouables lorsqu’au moins deux runtimes natifs sont disponibles. `0` désactive les essais. |
-| `MIMIR_PLANNER_CALIBRATION_MAX_BYTES` | octets | `67108864` | Budget estimé maximal des copies temporaires de calibration, aussi soumis au MemoryGuard. |
+| `MIMIR_DATASET_PREFETCH` | entier | `8` natif ; `10` via `run_mimir.sh` | Nombre fixe d'échantillons anticipés, entre 0 et 256, plus l'échantillon en cours. `0` conserve le chargement synchrone. |
+| `MIMIR_DATASET_PREFETCH_BYTES` | octets | `67108864` | Budget de la file de préparation native. `0` désactive l'anticipation. Un élément demandé trop grand peut être préparé seul, sous les contrôles RAM du dataset. |
+
+Ces réglages sont lus à la création du lecteur lazy. Les scripts et les bridges
+peuvent fournir l'ordre mélangé via `Mimir.Dataset.prefetch(indices)` ; les
+boucles natives le fournissent automatiquement. Voir [l'API Dataset](API-Reference-13-Dataset#préchargement-en-arrière-plan)
+pour les compteurs, les durées de vie et les limites de l'anticipation.
+
+## 4) Planner et fusion
+
+Les défauts ci-dessous sont ceux du moteur C++ lorsque les variables sont
+absentes. `run_mimir.sh` fournit ses propres valeurs ; elles sont précisées
+séparément pour permettre des comparaisons reproductibles.
+
+| Variable | Type | Défaut moteur | Effet |
+| --- | --- | --- | --- |
+| `MIMIR_ENABLE_PLANNER` | bool | `1` | Active le plan de graphe. La calibration runtime reste indépendante. |
+| `MIMIR_PLANNER_FUSION` | bool | valeur de `MIMIR_ENABLE_FUSION`, sinon `1` | Active les fusions du plan, y compris les candidats pointwise natifs. Prioritaire sur l’ancien nom. |
+| `MIMIR_ENABLE_FUSION` | bool | `1` | Alias de compatibilité utilisé si `MIMIR_PLANNER_FUSION` est absent. |
+| `MIMIR_ENABLE_FUSION_TRAIN` | bool | `1` | Autorise les fusions en entraînement avec conservation du contexte backward. `0` les désactive en entraînement. |
+| `MIMIR_PLANNER_DUMP` | bool | `0` | Émet un dump lorsque le plan doit être publié. |
+| `MIMIR_PLANNER_MODE` | texte | `cost` | `legacy`, `static` ou `cost`. Le mode `cost` utilise le modèle de coût s’il est actif. |
+| `MIMIR_PLANNER_COST_MODEL` | bool | `1` | Autorise le mode `cost` ; avec `0`, une demande `cost` est traitée comme `legacy`. N’arrête pas l’autotuning des opérations. |
+| `MIMIR_PLANNER_BUFFER_REUSE` | bool | `1` en mode `cost`, sinon `0` | Autorise la réutilisation de buffers lorsque le chemin runtime peut appliquer le plan. |
+| `MIMIR_RUNTIME_AUTOTUNE` | bool | `1` | Mesure les choix d’exécution natifs et les fusions rejouables. Peut comparer plusieurs configurations CPU même avec un seul backend. La valeur exacte `0` désactive les mesures. |
+| `MIMIR_PLANNER_AUTOTUNE` | bool | `1` | Ancien réglage lu uniquement si `MIMIR_RUNTIME_AUTOTUNE` est absent. Même convention de désactivation par `0`. |
+| `MIMIR_PLANNER_CALIBRATION_MAX_BYTES` | octets | mémoire disponible | Plafond explicite des temporaires de calibration, aussi soumis à la mémoire disponible et au `MemoryGuard`. `0` interdit une nouvelle mesure nécessitant des copies. |
+| `MIMIR_PLANNER_SCRATCH_BYTES` | octets | cache L2 détecté | Budget de tuilage de la convolution pointwise CPU, également limité par le `MemoryGuard`. |
+| `MIMIR_PLANNER_JSON` | path | non défini | Fichier JSON du plan écrit lorsqu’un dump est émis ; le dossier doit être accessible en écriture. |
+| `MIMIR_PLANNER_STDOUT` | bool | `0` | Envoie le dump au terminal plutôt qu’au seul fichier de logs. |
+| `MIMIR_PLANNER_TERMINAL` | bool | `0` | Alias de `MIMIR_PLANNER_STDOUT`, utilisé lorsque ce dernier est absent. |
+
+Le lanceur `run_mimir.sh` initialise les valeurs suivantes si elles ne sont pas
+fournies dans son environnement :
+
+| Variable | Défaut du lanceur |
+| --- | --- |
+| `MIMIR_PLANNER_MODE` | `static` |
+| `MIMIR_PLANNER_COST_MODEL` | `0` |
+| `MIMIR_PLANNER_FUSION`, `MIMIR_ENABLE_FUSION_TRAIN` | `1` |
+| `MIMIR_RUNTIME_AUTOTUNE`, `MIMIR_PLANNER_BUFFER_REUSE` | `1` |
+| `MIMIR_PLANNER_DUMP` | `1` |
+| `MIMIR_PLANNER_JSON` | `.mimir-spill/execution-plan.json` |
+
+Le lanceur renseigne donc `MIMIR_RUNTIME_AUTOTUNE` et `MIMIR_PLANNER_FUSION`
+même si seuls les anciens noms ont été exportés. Avec ce lanceur, utiliser les
+noms prioritaires pour désactiver ces fonctions.
+
+La fusion pointwise GPU respecte aussi le réglage `_LINEAR` du backend et
+`_LINEAR_MIN_OPS`, comparé ici au nombre d’éléments de la chaîne. Elle reste
+soumise aux contrôles de formes, au budget de staging et à la calibration.
+Aucun réglage n’impose la sélection d’un kernel fusionné plus lent ou non
+conforme. Voir [Planificateur d’exécution](Architecture-Internals-22-Planning).
 
 ## 4.1) Verbose runtime et cartographie planner
 
@@ -159,7 +256,7 @@ Exemple rapide:
 ```bash
 export MIMIR_ACCEL_VERBOSE=1
 export MIMIR_RUNTIME_TRACE=1
-./bin/mimir --lua scripts/benchmarks/benchmark.lua
+./run_mimir.sh --lua scripts/benchmarks/benchmark.lua
 ```
 
 ## 5) Bridge scripting (injectées par Mímir)
@@ -185,6 +282,7 @@ export MIMIR_RUNTIME_TRACE=1
 | `MIMIR_CONF_PATH` | string | injectée | Chemin de conf courant (si applicable). |
 | `MIMIR_CONF_DIR` | string | injectée | Dossier de conf courant (si applicable). |
 | `MIMIR_GLOBAL_NAMESPACE` | string | injectée | Namespace racine exposé au script (ex: `Mimir`). |
+| `ROOTWORK` | path | normalisée | Racine de travail explicite, ou répertoire courant si absente ; également exposée comme global Lua. |
 
 ### Aliases injectés
 
@@ -265,7 +363,14 @@ mémoire et ne lit aucun dataset.
 ## 9) Références code
 
 - `src/runtimes/AbstractRuntime.cpp`
+- `src/runtimes/cpu/SimdDispatch.cpp`
+- `src/runtimes/tpu/TpuRuntime.cpp`
+- `src/runtimes/fpga/FpgaSession.cpp`, `src/runtimes/fpga/FpgaIo.cpp`
 - `src/Model.cpp`
+- `src/Planning/ExecutionCalibration.cpp`
+- `src/Planning/FusionCalibration.cpp`
+- `src/Planning/ExecutionPolicy.cpp`
+- `run_mimir.sh`
 - `src/runtimes/vulkan/VulkanCompute.hpp`
 - `src/scriptings/ScriptingBridgeCommon.hpp`
 - `src/scriptings/ScriptingBridgeCommon.cpp`

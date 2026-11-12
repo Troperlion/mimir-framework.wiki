@@ -65,6 +65,25 @@ Bon pattern :
 - écrire dans des sous-dossiers `_interrupt_*` en cas de Ctrl+C
 - reprendre via `scripts/modules/checkpoint_resume.lua`
 
+`checkpoint_resume.lua` sélectionne un candidat RawFolder. Il prend d'abord
+le sous-dossier `epoch_*` au numéro le plus élevé, puis le compare aux dossiers
+`step_*` ou `step-*` triés numériquement, au sous-dossier `final` et à la racine.
+Quand `model/training.json` expose `step` ou `loop.global_step`, la comparaison
+retient la progression la plus élevée parmi ces candidats. À progression
+égale ou absente, un candidat parcouru plus tard remplace le précédent :
+`final`, puis la racine, peuvent donc remplacer une sauvegarde périodique.
+
+La reconnaissance porte sur la présence d'un fichier d'architecture ou de poids
+à un emplacement attendu ; elle ne vérifie pas l'intégrité de tous les fichiers.
+Le chargement effectif et les contrôles du script restent nécessaires pour
+établir qu'une reprise est valide. Le résolveur ne recherche pas une architecture
+compatible à votre place.
+
+Les scripts d'entraînement qui sauvegardent un résultat final utilisent
+généralement `<out-dir>/final`. Passer ce dossier directement à un loader ou au
+script d'inférence évite toute ambiguïté ; le résolveur est destiné à la reprise
+depuis le dossier de run.
+
 VAEText : voir `scripts/training/train_vae_texte.lua`.
 
 ## Étapes suivantes

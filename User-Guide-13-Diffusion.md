@@ -10,13 +10,19 @@ Comprendre et exécuter les chemins diffusion disponibles.
 
 ## Diagrammes d'explication
 
-![Architecture VAE Conv](graphs/17_vaeconv_architecture.svg)
+![VAEConv natif : encodeur, latent spatial et contrats de sortie](graphs/17_vaeconv_architecture.svg)
 
 ![Architecture UNet](graphs/18_unet_architecture.svg)
 
-![Architecture diffusion](graphs/19_diffusion_architecture.svg)
+![DiffusionModel : prédicteur de bruit MLP natif](graphs/19_diffusion_architecture.svg)
 
-![Transformer SD3.5](graphs/20_sd35_transformer.svg)
+![SD3.5 : squelette enregistré, pas un pipeline complet](graphs/20_sd35_transformer.svg)
+
+Les images suivent les classes du dépôt. `DiffusionModel` est une baseline MLP,
+tandis que le schéma UNet décrit sa propre classe ; ces deux images ne forment
+pas implicitement un pipeline Lumen. Les blocs VAEConv sont configurables et
+`sd3_5` reste un placeholder. Les schémas ne fixent pas un nombre de paramètres
+indépendant de la configuration. Voir leur [provenance](graphs-README).
 
 Ce dépôt contient des architectures diffusion/autoencoder exposées via le registre.
 
@@ -46,14 +52,58 @@ Inspection :
 
 Astuce: commence par un VAE conv petit et valide le save/load avant d’attaquer une pipeline diffusion complète.
 
+## Lumen : régler la génération avant de lancer
+
+`scripts/inferences/lumen_text2img.lua` utilise un checkpoint Lumen natif et son
+VAEConv entraîné. Il vérifie la géométrie et la calibration VAE enregistrées, et
+charge le tokenizer du checkpoint par défaut. Avec une interface Viz utilisable,
+il attend une action **Générer** après édition du prompt, de la seed, du nombre
+d’étapes, de la guidance et du chemin PPM. Les valeurs de la ligne de commande
+servent de réglages initiaux.
+
+Exemple à adapter à un checkpoint existant (ce chemin d’exemple n’est pas une
+fixture de test fournie avec le dépôt) :
+
+```bash
+./run_mimir.sh --lua scripts/inferences/lumen_text2img.lua -- \
+  --checkpoint checkpoint/lumen --prompt "un paysage" \
+  --seed 1337 --steps 30 --guidance 5 --out outputs/lumen.ppm
+```
+
+Le panneau reste disponible après la génération pour modifier les réglages et
+relancer. Fermer le panneau avant de générer annule l’opération. Ajouter
+`--headless` ou `--no-viz` pour générer et enregistrer une seule fois sans
+attendre une interaction. Sans backend ou affichage utilisable, ce mode en ligne
+de commande est également conservé automatiquement. Voir les
+[contrôles Viz de Lumen](API-Reference-15-Viz-Htop#préparer-une-inférence-lumen-dans-viz).
+
+Le conditionnement texte peut utiliser le Transformer interne, un checkpoint
+VAEText ou un encodeur T5 natif. Consultez le guide
+[VAEText](User-Guide-11-VAEText#conditionnement-textuel-de-lumen) ou le guide
+[T5 pour Lumen](User-Guide-16-T5#conditionnement-de-lumen) pour les options
+d'entraînement et de reprise. Le conditionnement VAEText et T5 sont
+mutuellement exclusifs.
+
 ## Statut
 
-Les scripts de diffusion sont des **démos / squelettes** tant qu’aucun checkpoint entraîné n’est fourni.
-Pour générer des images cohérentes, il faut :
+Le registre distingue le squelette `sd3_5`, la baseline MLP `diffusion` et
+le modèle natif de diffusion latente `lumen_diffusion`. L'absence de checkpoint entraîné
+ne transforme pas ces implémentations en un même type de démo.
+Lumen utilise son DiT, un VAEConv compatible et un scheduler ; un UNet séparé
+n'est pas requis par ce chemin.
+
+Le script d'entraînement Lumen choisit `vae_text` par défaut pour un nouveau
+run et exige alors un checkpoint VAEText compatible. Pour entraîner avec son
+encodeur Transformer interne, passez explicitement
+`--text-conditioning transformer`. Le choix `t5` exige son checkpoint T5.
+Une reprise conserve le mode sauvegardé.
+
+Pour juger la cohérence des images générées, il faut :
 
 - un VAE image entraîné
-- un U-Net/diffusion entraîné
+- le modèle de diffusion correspondant entraîné
 - une config de scheduler cohérente
+- une évaluation sur les prompts et images du domaine visé
 
 ## Étapes suivantes
 

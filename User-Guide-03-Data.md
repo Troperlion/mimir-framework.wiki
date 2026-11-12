@@ -13,14 +13,17 @@ Cette page décrit le comportement **réel** du loader de dataset actuellement e
 
 Sources principales :
 
-- API Lua: `src/scriptings/Lua/luaScripting/LuaScripting.cpp` (`lua_loadDataset`, `lua_getDataset`, `lua_prepareSequences`)
+- API Lua: `src/scriptings/Lua/luaScripting/LuaScriptingTokenizerDataset.cpp` (`lua_loadDataset`, `lua_getDataset`, `lua_prepareSequences`)
 - Indexation + lazy-loading: `src/Helpers.hpp` (`loadDataset`, `DatasetItem`, `DatasetMemoryManager`, `DatasetManager`)
+- Parcours des liens et détection des boucles : `src/DatasetTraversal.hpp`.
+- Préparation en arrière-plan : `src/DatasetPrefetcher.hpp/.cpp`.
 
 ## Sur cette page
 
 - [Vue d’ensemble](#vue-densemble)
 - [Format disque et règle de “linking”](#format-disque-et-règle-de-linking)
 - [API Lua: Mimir.Dataset](#api-lua-mimirdataset)
+- [Préparer les prochains échantillons](#préparer-les-prochains-échantillons)
 - [Détails utiles (mémoire et lazy-loading)](#détails-utiles-mémoire-et-lazy-loading)
 - [Exemples d’usage](#exemples-dusage)
 - [Bonnes pratiques](#bonnes-pratiques)
@@ -30,9 +33,12 @@ Sources principales :
 ## Vue d’ensemble
 
 - `Mimir.Dataset.load(dir)` indexe récursivement un dossier et construit une liste d’items (métadonnées uniquement).
-- `Mimir.Dataset.get(i)` charge le texte et les pixels RGB redimensionnés à la demande.
+- `Mimir.Dataset.get(i)` récupère le texte et les pixels RGB redimensionnés,
+  en utilisant la préparation anticipée lorsqu'elle est activée.
 - `Mimir.Dataset.get(i, false)` retourne texte, chemins et dimensions sans décoder l'image.
 - `Mimir.Dataset.release(i)` libère les buffers lazy de l'item après utilisation.
+- `Mimir.Dataset.prefetch(order)` indique au lecteur l'ordre des prochains
+  indices ; `Mimir.Dataset.prefetch_stats()` expose ses attentes et son occupation.
 - `Mimir.Dataset.prepare_sequences(seq_len)` construit des séquences de tokens à partir des fichiers texte du dataset (tokenizer requis pour que des séquences soient effectivement produites).
 
 ## Format disque et règle de “linking”
@@ -68,9 +74,49 @@ Extensions reconnues (actuellement):
 - Un seul fichier par modalité : plusieurs images de même chemin sans extension sont départagées par extension (PNG en premier), puis par chemin. L’éditeur d’annotation demande de renommer les collisions.
 - Le seuil `min_modalities` est configurable dans `Mimir.Dataset.load` et vaut 1 par défaut.
 
+### Liens symboliques de fichiers et de dossiers
+
+Le parcours suit les liens symboliques vers des fichiers ou des dossiers, y
+compris si leur cible se trouve hors du dataset. Les liens relatifs, absolus,
+les chaînes de liens et une racine de dataset elle-même liée sont acceptés.
+L'argument de `Dataset.load` doit toujours désigner un dossier.
+
+Les noms locaux restent les clés d'association : `photo.jpg`, lié vers une
+image externe, est associé au `photo.txt` placé à côté du lien. Un dossier lié
+`lot/` conserve le préfixe `lot/` dans les noms des items. Deux alias vers le
+même dossier constituent donc deux emplacements distincts dans le dataset.
+
+Les liens cassés sont ignorés avec un diagnostic `[dataset] Chemin ignoré`. Une branche qui revient vers
+un dossier ancêtre est également ignorée, ce qui empêche les boucles de parcours.
+Le cache prend en compte les fichiers atteints et leurs cibles résolues ;
+changer la cible d'un lien invalide l'ancien index.
+
+Exemple POSIX, dans un nouveau dossier temporaire :
+
+```bash
+mkdir -p /tmp/mimir_liens/source /tmp/mimir_liens/dataset
+printf 'Un exemple de texte.\n' > /tmp/mimir_liens/source/exemple.txt
+ln -s ../source/exemple.txt /tmp/mimir_liens/dataset/alias.txt
+ln -s ../source /tmp/mimir_liens/dataset/lot
+```
+
+Le chargement de `/tmp/mimir_liens/dataset` trouve les items texte `alias` et
+`lot/exemple`, qui lisent ici le même fichier source sous deux noms locaux.
+
 ## Annotations JSON de l’éditeur Lumen
 
 Pour une image `portraits/photo.jpg`, le fichier `portraits/photo.json` peut contenir le document produit par [l’atelier d’annotation](../../annotator/README.md). Le loader reconnaît son objet `captions` et valide la description principale, le nom de l’image, les identifiants d’entités, les références et les boîtes normalisées.
+
+L’atelier possède une boîte de sélection de dossiers pour choisir le parent d’un
+nouveau dataset ou ouvrir un dataset existant afin de le modifier. Lors de
+l’import d’un dossier déjà composé par Mímir Dataset Composer, les sidecars
+JSON et `composition.mimir-meta` sont copiés avec les images : les classes,
+libellés et boîtes alimentent les fiches d’entités. Les masques image dans les
+dossiers usuels (`masks/`, `segmentations/`) ou suffixés `_mask`,
+`-mask`, `.mask`, `_segmentation` et `-segmentation` sont associés à leur
+image par chemin relatif. Annoter calcule leur boîte englobante et préremplit
+une entité. Les détails d’utilisation et formats pris en charge figurent dans
+le [guide de l’atelier](../../annotator/README.md).
 
 ```json
 {
@@ -96,6 +142,28 @@ Une annotation invalide provoque une erreur explicite au chargement, sans rempla
 
 Le document complet est disponible sous `item.annotation`, son chemin sous `item.annotation_file`. Le contenu est chargé à la demande et libéré par `Mimir.Dataset.release(i)`. Les boîtes restent normalisées dans le document après redimensionnement des pixels.
 
+L’atelier d’annotation peut aussi créer des entités de décor avec `entities[].mask = {type: "polygon", points: [[x,y], ...]}`. Les coordonnées sont normalisées sur l’image ; un polygone doit contenir au moins trois points et avoir une aire non nulle. Le parseur du chargeur natif garde le masque dans `item.annotation` et calcule une `bbox` englobante, même si elle était absente du JSON. Les masques peuvent être ciblés par les relations et les points de squelette comme les autres entités. Leur géométrie polygonale, plutôt que leur rectangle englobant, contribue à la pondération spatiale ; une forme plus petite que la grille est affectée à sa cellule la plus proche.
+
+L’atelier permet également de tracer les zones de texte d’une image et d’y conserver une transcription, une traduction, les codes de langue et des tags. Une entité OCR utilise le même masque polygonal que les décors :
+
+```json
+{"id":"ocr_1","phrase":"texte dans l’image","role":"text",
+ "mask":{"type":"polygon","points":[[0.2,0.1],[0.8,0.1],[0.8,0.2],[0.2,0.2]]},
+ "ocr":{"text":"こんにちは","translation":"Bonjour","source_language":"ja","target_language":"fr","tags":["dialogue"]}}
+```
+
+Le texte OCR et sa traduction sont ajoutés au contexte textuel des modèles conditionnés; ils ne remplacent ni ne modifient `captions.primary`. Les langues et tags sont des métadonnées de contexte.
+
+Pour la continuité d’un personnage au fil des images, les entités peuvent aussi porter un `track` stable. Le même ID doit être réutilisé pour chaque occurrence annotée de cette identité dans le dataset; chaque occurrence exige son propre masque. Le champ `name` apporte un nom explicite lisible :
+
+```json
+{"id":"person_1","phrase":"Asha","role":"primary_subject",
+ "mask":{"type":"polygon","points":[[0.2,0.1],[0.5,0.1],[0.5,0.9],[0.2,0.9]]},
+ "track":{"id":"chapter-asha","name":"Asha"}}
+```
+
+Au scan, l’atelier agrège les identités déjà enregistrées et propose leur réutilisation pour tracer une nouvelle occurrence. Le loader natif valide et conserve les champs `ocr` et `track` dans `item.annotation`, et le conditionnement texte inclut le nom/ID suivi et les informations OCR. Ce suivi est une identité annotée par l’utilisateur, pas une association automatique ni une garantie de reconnaissance du personnage.
+
 ```lua
 local ok, n = Mimir.Dataset.load("/chemin/dataset", 64, 64, 2)
 assert(ok, n)
@@ -113,11 +181,11 @@ for i = 1, n do
 end
 ```
 
-Les entraînements VAE avec conditionnement texte, VAEText et DiT/Lumen qui consomment déjà `loadText()` ou `item.text` reçoivent cette description sans conversion préalable en `.txt`. Les entraînements VAE image, avec ou sans texte, utilisent automatiquement les `entities[].bbox` pour pondérer la reconstruction. DiT/Lumen les applique à la prédiction du bruit sur sa grille latente, en entraînement et en validation. Chaque boîte contribue à parts égales, quelle que soit sa taille ; son recouvrement exact avec les cellules préserve aussi les petites boîtes. Les masques de segmentation existants sont combinés avec cette pondération.
+Les entraînements VAE avec conditionnement texte, VAEText et DiT/Lumen qui consomment déjà `loadText()` ou `item.text` reçoivent cette description sans conversion préalable en `.txt`. Les entraînements VAE image, avec ou sans texte, utilisent automatiquement les `entities[].bbox` et `entities[].mask` pour pondérer la reconstruction. DiT/Lumen les applique à la prédiction du bruit sur sa grille latente, en entraînement et en validation. Chaque région contribue à parts égales, quelle que soit sa taille ; le recouvrement exact des boîtes et le raster polygonal des masques préservent les formes fines. Les masques de segmentation existants sont combinés avec cette pondération.
 
 Avec `bbox_loss_weight = 1` (défaut), les zones annotées contribuent à la loss en plus de l’image globale. En présence de relations, la pondération régionale inclut aussi le contexte entre les centres des boîtes liées. Chaque relation dont les deux entités possèdent une bbox ajoute une perte différentiable : elle compare les différences d’apparence moyenne et de moments spatiaux entre les régions prédites et les régions cibles. Ses gradients couplent les deux régions. `left_of/right_of` sélectionnent le moment horizontal, `above/below` le moment vertical ; les autres prédicats utilisent les deux axes. Cette perte s’applique aux sorties spatiales et au bruit latent de Lumen ; les classifieurs à sortie globale utilisent la pondération du contexte en entrée.
 
-Pour les modèles vision conditionnés par du texte, le contexte natif contient les identifiants et descriptions des entités, leurs rôles, les coordonnées des bbox, les squelettes, leurs attaches et leurs relations, puis les attributs, l’éclairage, la composition et la description principale. Le texte brut du dataset et de VIZ reste intact. Ce mécanisme fournit une supervision visuelle et textuelle ; il ne garantit pas à lui seul une compréhension sémantique générale. `bbox_loss_weight = 0` désactive la supervision spatiale ; le contexte reste transmis au modèle. Sans annotation, le comportement historique est conservé.
+Pour les modèles vision conditionnés par du texte, le contexte natif contient les identifiants et descriptions des entités, leurs rôles, les coordonnées des bbox et la présence de leurs masques polygonaux, les squelettes, leurs attaches et leurs relations, puis les attributs, l’éclairage, la composition et la description principale. Le texte brut du dataset et de VIZ reste intact. Ce mécanisme fournit une supervision visuelle et textuelle ; il ne garantit pas à lui seul une compréhension sémantique générale. `bbox_loss_weight = 0` désactive la supervision spatiale ; le contexte reste transmis au modèle. Sans annotation, le comportement historique est conservé.
 
 Les relations sont pondérées par le rôle de leurs deux entités : poids moyen `(poids_sujet + poids_objet) / 2`. Les valeurs par défaut sont `relation_primary_weight = 3`, `relation_secondary_weight = 2`, `relation_other_weight = 1`. `primary_subject`/`secondary_subject` et les variantes `primary_subjet`/`secondary_subjet` sont reconnus ; les rôles absents ou autres (`object`, `background`, etc.) utilisent le troisième poids. Cette importance multiplie la perte relationnelle et ses gradients, et pondère le contexte entre régions. Les bbox individuelles gardent leur pondération existante. Une relation dont les deux rôles valent zéro ne contribue plus aux contraintes visuelles.
 
@@ -127,7 +195,7 @@ Pour appeler directement Lumen, transmettre `{annotation = item.annotation}` com
 
 Les squelettes personnalisés de l’éditeur sont reconnus dans `entities[].skeleton` : `name`, `points` (`name`, `position: [x,y]` ou `null`, `parent` optionnel, `entities` optionnel) et `edges` optionnel (`from`, `to`, `label`). Les noms de points sont uniques par squelette ; les liaisons et identifiants d’entités sont validés au chargement. Branches et cycles sont autorisés. Les positions sont normalisées sur l’image entière, et les points non placés ne contribuent pas à la pondération spatiale.
 
-Lumen et les VAE conditionnés utilisent `Mimir.Model.conditioning_prompt(caption, annotation)`, construit par la même fonction C++ que leur conditionnement natif. Les points nommés et les liaisons libres sont associés au squelette propriétaire, identifié par l’entité ; les associations de points portent aussi les identifiants des entités cibles. Lumen et la boucle VAE conditionnée hydratent systématiquement le tokenizer avant les steps : `ensure_vocab_from_text`/`ensureVocabFromText` sur chaque contexte complet, puis `learn_bpe`/`learnBPEFromCorpus` une fois sur le corpus. Le tokenizer est ensuite transmis au modèle et sauvegardé avec le checkpoint. Le script Lumen ne reconstruit pas le format de contexte en Lua. Le contexte est tokenisé puis transformé en embeddings par l’encodeur textuel. Dans Lumen, ses embeddings alimentent la cross-attention du DiT. Le contexte annoté complet doit tenir dans `text_seq_len` : Lumen refuse une troncature et le script indique la valeur nécessaire de `--text-seq-len`. Les entraînements VAE conditionnés vérifient de même `seq_len`. La loss de diffusion met l’accent sur les points placés, les segments parent/enfant et libres, et les connexions vers les centres des boîtes des entités associées. Chaque segment est échantillonné avec un pas maximal de 0,025 en coordonnées normalisées ; chaque échantillon fournit une région de largeur 0,05, tronquée aux bords. Ces régions partagent la moyenne régionale avec les bbox et conservent une pondération globale de moyenne un. Ce mécanisme utilise la loss et ses gradients existants, sans ajouter de tête de pose ni garantir la précision des articulations générées. Il fonctionne aussi sans bbox. `skeleton_region_count` expose le nombre de régions de squelette rasterisées dans les statistiques Lumen ; `--bbox-loss-weight 0` désactive cette supervision, en conservant le conditionnement par les annotations. Les datasets sans annotation gardent leur comportement précédent.
+Lumen et les VAE conditionnés utilisent `Mimir.Model.conditioning_prompt(caption, annotation)`, construit par la même fonction C++ que leur conditionnement natif. Les points nommés et les liaisons libres sont associés au squelette propriétaire, identifié par l’entité ; les associations de points portent aussi les identifiants des entités cibles. La boucle VAE conditionnée compose ses contextes avant les steps avec `ensure_vocab_from_text`/`ensureVocabFromText`, puis `learn_bpe`/`learnBPEFromCorpus` sur le corpus. Pour Lumen, cette hydratation concerne les nouveaux runs avec le Transformer interne ; la reprise et les encodeurs VAEText/T5 importés conservent leur tokenizer de checkpoint sans agrandissement. Le tokenizer est ensuite transmis au modèle et sauvegardé avec le checkpoint. Le script Lumen ne reconstruit pas le format de contexte en Lua. Le contexte est tokenisé puis transformé en embeddings par l’encodeur textuel. Dans Lumen, ses embeddings alimentent la cross-attention du DiT. Avec le Transformer interne de Lumen et `dynamic_text_seq_len=true`, la longueur est adaptée au contexte complet ; `text_seq_len` reste la référence des positions apprises. En mode fixe, un contexte annoté trop long est refusé et le script indique la valeur nécessaire de `--text-seq-len`. Les encodeurs VAEText/T5 importés ont une longueur fixe issue du checkpoint ; un prompt ordinaire plus long est tronqué, tandis que les annotations structurées trop longues sont refusées. Les entraînements VAE conditionnés vérifient de même `seq_len`. La loss de diffusion met l’accent sur les points placés, les segments parent/enfant et libres, et les connexions vers les centres des boîtes des entités associées. Chaque segment est échantillonné avec un pas maximal de 0,025 en coordonnées normalisées ; chaque échantillon fournit une région de largeur 0,05, tronquée aux bords. Ces régions partagent la moyenne régionale avec les bbox et conservent une pondération globale de moyenne un. Ce mécanisme utilise la loss et ses gradients existants, sans ajouter de tête de pose ni garantir la précision des articulations générées. Il fonctionne aussi sans bbox. `skeleton_region_count` expose le nombre de régions de squelette rasterisées dans les statistiques Lumen ; `--bbox-loss-weight 0` désactive cette supervision, en conservant le conditionnement par les annotations. Les datasets sans annotation gardent leur comportement précédent.
 
 Pour une inférence textuelle ou un appel avec des tokens explicites, construire le même contexte avant la tokenisation :
 
@@ -145,7 +213,7 @@ L’historique `.annotation_state.json`, son verrou et les fichiers temporaires 
 
 ## API Lua: `Mimir.Dataset`
 
-### `Mimir.Dataset.load(dataset_dir)`
+### `Mimir.Dataset.load(dataset_dir, target_w?, target_h?, min_modalities?, use_cache?, cache_path?, max_ram_mb?, lazy_loading?)`
 
 Charge (indexe) le dataset.
 
@@ -159,6 +227,9 @@ Remarques:
 - La fonction vérifie que le dossier existe.
 - Elle appelle `loadDataset(dataset_dir)` côté C++.
 - Les paramètres optionnels permettent de choisir les dimensions cibles, le seuil de modalités, le cache, la limite RAM et le chargement lazy.
+- Les défauts sont `64`, `64`, `1`, `false`, `"dataset_cache.json"`, `10240` et `true`.
+  `use_cache=true` sélectionne `loadDatasetCached` ; ses options `max_ram_mb`
+  et `lazy_loading` ne sont pas appliquées par le chemin sans cache.
 - L’indexation est en mode “lazy”: les données (texte/image/audio/vidéo) ne sont pas chargées en RAM à ce stade.
 
 ### Vidéos comme dataset
@@ -213,6 +284,60 @@ Comportement:
 - Si aucun tokenizer n’est présent, la fonction ne génère pas de tokens (et peut retourner `ok=true` avec `0` séquences). Vérifie la valeur retournée.
 - Les séquences sont stockées en interne (dans le contexte Lua/C++), pas retournées directement à Lua.
 
+## Préparer les prochains échantillons
+
+Le lecteur prépare les fichiers en arrière-plan pendant l'entraînement.
+Le lanceur `./run_mimir.sh` prévoit dix éléments d'avance ; un lancement
+direct sans variable utilise le défaut natif de huit. La file possède un
+emplacement supplémentaire pour l'élément consommé, sous un budget cible
+de 64 Mio. Le budget global du dataset reste distinct.
+
+Pour une lecture séquentielle, `Dataset.get` anticipe automatiquement les
+indices suivants. Si votre script mélange les données, transmettre le même
+ordre au lecteur avant la boucle :
+
+```lua
+local ok, count = Mimir.Dataset.load("/chemin/dataset", 64, 64)
+assert(ok, count)
+local order = {}
+for index = 1, count do order[index] = index end
+for index = count, 2, -1 do
+  local other = math.random(index)
+  order[index], order[other] = order[other], order[index]
+end
+assert(Mimir.Dataset.prefetch(order, true))
+for _, index in ipairs(order) do
+  local item = assert(Mimir.Dataset.get(index))
+  -- Consommer item.image / item.text avec votre modèle.
+  assert(Mimir.Dataset.release(index))
+end
+local stats = Mimir.Dataset.prefetch_stats()
+print("prêts immédiatement", stats.hits, "attentes", stats.waits, stats.wait_ms)
+```
+
+Les boucles natives VAE/VGG/détecteur médical et le script Lumen fournissent
+déjà leur permutation. Les conversions HWC/CHW et les tokens VAEText sont
+préparés selon le consommateur ; les tirages aléatoires restent sur le thread
+d'entraînement. Les appels JavaScript et Rust utilisent le même lecteur.
+
+La profondeur et le budget se règlent avant le lancement :
+
+```bash
+MIMIR_DATASET_PREFETCH=8 MIMIR_DATASET_PREFETCH_BYTES=67108864 \
+  ./run_mimir.sh --lua scripts/training/train_vae_conv.lua -- --help
+```
+
+L'exemple affiche l'aide du script avec ces réglages. Remplacer `--help` par
+vos options d'entraînement pour les appliquer au dataset. Une des deux
+variables à zéro désactive l'anticipation. Un premier accès, une demande
+imprévue ou un lecteur plus lent que le calcul peuvent encore attendre.
+Les tables Lua restent construites sur le thread du langage et les vidéos
+gardent leur streaming de frames. `release` peut différer le déchargement
+natif jusqu'au passage du producteur.
+
+Voir le [contrat et les compteurs](API-Reference-13-Dataset#préchargement-en-arrière-plan)
+et les [mesures CPU](Architecture-Internals-Runtime-Dataset-Prefetch-20261112).
+
 ## Détails utiles (mémoire et lazy-loading)
 
 Même si `Mimir.Dataset.load()` n’effectue que l’indexation, le C++ contient des loaders lazy (`DatasetItem::loadText/loadImage/loadAudio/loadVideo`) protégés par un petit gestionnaire RAM interne (`DatasetMemoryManager`).
@@ -220,7 +345,15 @@ Même si `Mimir.Dataset.load()` n’effectue que l’indexation, le C++ contient
 Conséquences côté Lua:
 
 - `prepare_sequences()` appelle `loadText()` en interne. Si un fichier texte est trop gros (ou si le gestionnaire RAM interne considère qu’il ne peut pas allouer), le texte ne sera pas chargé et l’item ne produira pas de séquence.
-- Le gestionnaire RAM dataset a une limite par défaut de 10 GB dans `Helpers.hpp`, mais **elle n’est pas configurable via l’API Lua dataset actuelle**.
+- Le chemin avec cache expose son budget en Mio via le septième argument
+  `max_ram_mb` (10240 par défaut). Ce budget du dataset est distinct de
+  `MemoryGuard` et de l'allocateur des tenseurs.
+
+```lua
+-- Cache explicite, images 64×64, au moins une modalité, budget dataset 2048 Mio.
+assert(Mimir.Dataset.load("/chemin/dataset", 64, 64, 1,
+  true, "/tmp/mimir_dataset_cache.json", 2048, true))
+```
 
 À retenir:
 
@@ -258,14 +391,19 @@ end
 
 ## Bonnes pratiques
 
-- Datasets multi-modaux: préfère des basenames uniques sur tout le dataset (évite les collisions entre sous-dossiers).
+- Datasets multi-modaux : gardez un chemin relatif sans extension commun aux
+  modalités d'un item ; des basenames identiques dans des sous-dossiers
+  différents restent des items distincts.
 - Reproductibilité: loggue dans votre checkpoint les infos “pipeline” (chemin dataset, `seq_len`, vocab/tokenizer utilisé).
 - Validation rapide: ajoute un script de smoke test qui fait `load()` puis `get(1)` et vérifie la présence des champs attendus.
 
 ## Limites actuelles (et implications)
 
 - `Mimir.Dataset.get()` expose actuellement les pixels image RGB, mais pas les buffers audio ou vidéo.
-- Le chargement image lazy reste explicite côté appelant: utiliser `release(index)` après consommation sur les grands datasets.
+- La préparation anticipée vise les appels Dataset ; une lecture directe
+  via `Mimir.IO.readImageRGBU8` utilise son propre chemin synchrone.
+- Utiliser `release(index)` après consommation ; avec anticipation, le
+  déchargement natif peut être effectué ensuite par le producteur.
 
 ## Étapes suivantes
 
