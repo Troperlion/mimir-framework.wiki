@@ -8,11 +8,18 @@ Source de verite d'implementation:
 
 - Lua: `src/scriptings/Lua/luaScripting/LuaScripting.cpp`
 - Contrat commun des bridges: `src/scriptings/ScriptingContext.hpp`
-- Commandes de bridge partagees: `src/scriptings/ScriptingBridgeCommon.cpp`
+- Transport natif synchrone JS/Rust/C# : `src/scriptings/NativeBridge.cpp`
+- Session et codec communs à tous les bridges : `src/scriptings/NativeBridgeSession.cpp`
+- Service HTTP REST : `src/scriptings/REST/RestScripting.cpp`
+- Utilitaires et compatibilité des commandes historiques : `src/scriptings/ScriptingBridgeCommon.cpp`
 
 ## Contrat obligatoire
 
 Un bridge conforme doit exposer les elements suivants, dans le meme esprit que Lua.
+Le [contrat des valeurs et les stubs IDE](API-Reference-27-Bridge-Parity) décrit les appels
+bruts, les représentations par langage et le serveur REST. Le
+[manifeste généré](../../ide/api-manifest.json) donne la liste exhaustive des
+fonctions réellement enregistrées, y compris les adaptateurs LoRA/DoRA.
 
 ### Variables globales
 
@@ -30,6 +37,8 @@ Un bridge conforme doit exposer les elements suivants, dans le meme esprit que L
 - `Memory`
 - `Architectures`
 - `Viz`
+- `Serialization`
+- `Layers`, `Database`, `Allocator`, `MemoryGuard`, `Htop`
 
 ### Regles d'usage
 
@@ -66,14 +75,37 @@ train()
 ## Contrat des architectures
 
 - Le graphe DL natif est défini en C/C++ dans une classe dérivée de `Model`.
-- Les scripts et JSON configurent et exécutent cette architecture, sans définir
-  eux-mêmes sa topologie.
-- MPK est l’alternative expérimentale et pas entièrement exploitable en production.
+- Les scripts et JSON configurent et exécutent les architectures du registre.
+- JavaScript permet aussi de composer la topologie avec `Mimir.nn.Module` et
+  `nn.Sequential`. La construction transmet un descripteur à
+  `Model.create_from_graph` ; validation, calculs et gradients restent natifs.
+- `Serialization.export_mpk(path, options)` exporte l’architecture courante via
+  le moteur, depuis tous les bridges. Les poids sont sauvegardés séparément.
+- MPK transporte une description d’architecture sans les poids ; sa prise en
+  charge reste partielle et expérimentale.
   Voir le [contrat de définition](Devs-08-Architecture-Contract).
 - Les architectures sont decouvrables via `Architectures`.
 - Les definitions d'architecture doivent etre deterministes.
 - Une architecture valide doit pouvoir etre reconstruite a partir de sa configuration.
 - Le bridge ne doit pas inventer de comportement implicite hors contrat.
+
+## Sérialisation et erreurs
+
+Les bridges externes exposent le registre natif sans catalogue d’opérateurs
+séparé. `Serialization.save/load` acceptent les formats et options de l’API Lua,
+dont `onnx` pour les graphes pris en charge. ONNX sert à l’inférence ; les
+checkpoints natifs conservent les états de reprise.
+
+Les appels sont synchrones : les valeurs retournées proviennent du moteur, sans
+compteurs en cache ni relecture différée de commandes. Les erreurs natives et
+les tuples `nil, message` / `false, message` deviennent des exceptions JS/C# ou
+`Err` en Rust. Un accès aux retours bruts reste disponible.
+
+Les limites propres aux runtimes sont décrites dans les références
+[JavaScript](API-Reference-21-JavaScript-API), [Rust](API-Reference-23-Rust-API) et
+[C#](API-Reference-24-CSharp-API).
+Le serveur REST conserve directement tous les retours dans `results`, y compris
+les `nil` finaux ; une exception Lua utilise le champ `error`.
 
 ## Priorite d'implementation
 

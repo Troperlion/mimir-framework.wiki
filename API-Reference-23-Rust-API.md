@@ -31,11 +31,16 @@ println!("{:?}", Model::total_params(&[])?);
 
 // Une API future reste accessible sans modifier de catalogue Rust.
 let layers = mimir::call("Model.get_layers", &[])?;
-assert!(layers.as_array().is_some());
+println!("{:?}", layers);
 ```
 
 Chaque méthode prend `&[Value]`, conserve l'ordre des arguments Lua et renvoie
 `Result<Value>`. Utiliser `Value::Null` pour sauter une position optionnelle.
+`Model::forward::results(&args)` et les variantes analogues des autres méthodes
+renvoient un `Result<Vec<Value>>` conservant tous les retours Lua, y compris les
+`nil` finaux. Les octets, valeurs flottantes spéciales et tables mixtes utilisent
+`Value::Bytes`, `Value::Float` et `Value::Table` ; voir le
+[contrat commun](API-Reference-27-Bridge-Parity).
 Les anciennes signatures du bootstrap Rust partiel (`Model::create(name, json)`)
 sont remplacées par cette convention uniforme ; les exemples ont été migrés.
 
@@ -53,8 +58,8 @@ sont remplacées par cette convention uniforme ; les exemples ont été migrés.
   ceux de Lua ; les listes de résultats Rust sont indexées à partir de zéro.
 - Les chaînes UTF-8, échappements et caractères Unicode sont conservés. Les
   entiers Rust sont sérialisés sans passer par un `double` ; le moteur conserve
-  les limites numériques de Lua. Les valeurs non finies et la profondeur
-  supérieure à 64 sont rejetées.
+  les limites numériques de Lua. `Value::Float` conserve NaN, les infinis et le
+  zéro négatif. Une profondeur supérieure à 64 est rejetée.
 
 ## Configuration et contexte
 
@@ -75,16 +80,16 @@ la configuration complète selon les mêmes conventions que JS et Lua :
 Le modèle, tokenizer, dataset et moniteur persistent entre les exécutions d'un
 même contexte Rust. Les variables du programme Rust ne persistent pas : chaque
 exécution compile et lance un nouveau processus. Le contexte Lua préexistant
-est restauré, même après une erreur. Les exécutions JS et Rust partagent un
+est restauré, même après une erreur. Les exécutions JS, Rust et C# partagent un
 verrou ; les accès concurrents directs au singleton Lua restent hors contrat.
 
 ## Transport et limites
 
 Le transport POSIX utilise un socket dédié, distinct de stdin/stdout/stderr.
 Sur Windows, configurer `ENABLE_SCRIPTING_RUST=OFF` et
-`ENABLE_SCRIPTING_JS=OFF` ; ces bridges sont désactivés par défaut pour cette
-cible. Une activation explicite est rejetée à la configuration. Lua et C#
-restent compilables, notamment dans la CI de compilation croisée MinGW.
+`ENABLE_SCRIPTING_JS=OFF` et `ENABLE_SCRIPTING_CSHARP=OFF` ; ces bridges sont
+désactivés par défaut pour cette cible. Une activation explicite est rejetée à
+la configuration. Le moteur et son API Lua restent compilables.
 Les arguments ne passent pas par un shell et l'environnement du parent n'est
 pas modifié. Les fichiers temporaires sont créés dans un dossier privé et
 supprimés après l'exécution, y compris après erreur. Un programme complet garde
@@ -113,3 +118,31 @@ Les helpers sont dans [ide/rust](../../ide/rust/Cargo.toml) ; voir
 - [Index de la documentation](Home)
 - [Bridge JavaScript](API-Reference-21-JavaScript-API)
 - [Contrat de scripting](API-Reference-00-Scripting-Contract)
+
+## ONNX
+
+`Serialization::save(&[path.into(), "onnx".into()])?` et
+`Serialization::load(&[path.into()])?` utilisent les sérialiseurs natifs.
+`Value::object` transmet les options ; `Serialization::detect_format` renvoie
+`"ONNX"` pour un fichier `.onnx`. La lecture ne réinitialise pas les poids.
+
+```sh
+./bin/mimir --rust scripts/examples/bridge_onnx.rs -- /tmp/model.onnx
+```
+
+L’export couvre les graphes séquentiels FLOAT32 `Linear`/`Gemm`, `ReLU`,
+`Sigmoid` et `Tanh`, opset 13. Les opérateurs et options d’optimiseur hors
+périmètre renvoient une erreur native. ONNX sert à l’inférence ; conserver
+SafeTensors/RawFolder pour reprendre l’entraînement.
+`BridgeTest.RustParity` compare les prédictions avant/après relecture ONNX et
+vérifie ces refus. Voir [la référence de sérialisation](API-Reference-16-Serialization).
+
+### Reconstruction automatique à la lecture
+
+`Serialization.load` peut charger sans création préalable d’un modèle.
+Le lecteur ONNX reconstruit les opérations et branches prises en charge depuis
+le graphe déclaré ; le lecteur SafeTensors utilise les noms, formes et une
+configuration d’architecture lorsqu’elle est nécessaire. Le rapport d’import
+est accessible via `Model.get_config().import_report`. Les limites du lecteur
+sont distinctes de celles de l’export séquentiel ; voir
+[la reconstruction des modèles externes](API-Reference-16-Serialization#import-automatique-de-modèles-externes).

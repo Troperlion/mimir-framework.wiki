@@ -32,7 +32,7 @@ installées. Sur Debian/Ubuntu, la base est par exemple :
 
 ```bash
 sudo apt-get update
-sudo apt-get install cmake build-essential lua5.3 liblua5.3-dev
+sudo apt-get install cmake build-essential lua5.3 liblua5.3-dev libsqlite3-dev
 ```
 
 Depuis la racine du dépôt :
@@ -72,17 +72,67 @@ MIMIR_EXECUTABLE="$PWD/build-cpu/bin/mimir" ./run_mimir.sh --help
 
 N'utilisez ce chemin qu'après avoir effectivement construit ce profil.
 
+### Compiler uniquement la bibliothèque
+
+`-DMIMIR_BUILD_CLI=OFF` retire les exécutables `mimir` et `mimir_cpu_info` du
+build. La cible `mimir_core` reste disponible : `BUILD_SHARED_LIBS=OFF` produit
+une bibliothèque statique et `BUILD_SHARED_LIBS=ON` une bibliothèque partagée.
+Le [guide bibliothèque C++](Getting-Started-07-Library) donne une configuration CPU sans GUI,
+les commandes d'installation et l'utilisation de `Mimir::Core` dans un programme
+externe avec `find_package(Mimir CONFIG REQUIRED)`.
+
 ## Configuration assistée et portable
 
 ```bash
 ./config.sh --help
 ```
 
-`config.sh` détecte l'OS et le gestionnaire de paquets, puis configure CMake.
-Sans `--skip-system-deps`, il peut installer les dépendances et demander des
-droits administrateur. Les chemins prévus couvrent Linux, macOS, plusieurs BSD
-et MSYS2/MinGW ; chaque combinaison de système, SDK et compilateur doit être
-validée séparément.
+Dans un terminal interactif, `config.sh` ouvre d'abord un tableau de sélection
+pour choisir l'architecture et la destination : programme pour l'OS hôte ou
+machine autonome. Le tableau utilise `whiptail` si disponible, sinon un menu
+texte numéroté. `--print-targets` affiche les choix sans lancer la configuration.
+
+| Destination | Architectures et démarrage | Arguments du script |
+| --- | --- | --- |
+| Programme natif pour l'OS hôte | Architecture du compilateur local | `--target native --arch host` |
+| Programme natif Linux croisé | `x86_64`, `aarch64`, `riscv64` ; SDK cible requis | `--target native --arch ARCH` |
+| Machine autonome PC | `x86_64`, BIOS ou UEFI | `--target bios` ou `--target uefi`, avec `--arch x86_64` |
+| Machine autonome ARM64 / RISC-V | BSP de référence `virt` | `--target baremetal --arch aarch64` ou `riscv64` |
+| Raspberry Pi ARM64 | Famille `rpi3`, `rpi4` ou `rpi5` | `--target baremetal --arch aarch64 --board PROFIL` |
+
+BIOS/UEFI concernent ici le PC x86_64. Les profils ARM et RISC-V utilisent un
+format de démarrage propre à leur carte. Les
+[formats de firmware et la matrice de validation](../../firmware/README.md)
+détaillent les sorties et les limites : Pi 5 compilé seulement, anciens Pi
+32 bits/Pico non portés, et téléphone nécessitant une référence précise.
+
+```bash
+./config.sh --print-targets
+./config.sh --target bios --arch x86_64 --non-interactive
+./config.sh --target uefi --arch x86_64 --non-interactive
+./config.sh --target baremetal --arch aarch64 --board rpi4 --non-interactive
+```
+
+La sélection `--target ...` construit les firmwares sans lancer QEMU. La
+forme historique `./config.sh --firmware ARCH [options]` reste disponible ;
+elle accepte `--build-only` pour construire seulement et lance sinon le profil
+QEMU. Les options `--toolchain-root DIR`, `--sources-dir DIR` et `--fetch-deps`
+règlent le SDK et les sources de dépendances des profils croisés.
+
+Pour le mode natif, `config.sh` détecte l'OS et le gestionnaire de paquets,
+puis configure CMake. Sans `--skip-system-deps`, il peut installer les
+dépendances et demander des droits administrateur. Les chemins prévus couvrent
+Linux, macOS, plusieurs BSD et MSYS2/MinGW ; chaque combinaison de système,
+SDK et compilateur doit être validée séparément. La compilation native vers
+une autre architecture cible actuellement Linux, avec un compilateur et les
+bibliothèques de la cible. Sur les autres OS, le chemin natif reste celui de l'hôte.
+
+Les menus natifs suivants incluent les fonctionnalités, puis les configurations
+VS Code/VSCodium, JetBrains, Neovim, Emacs et Sublime Text. Les options `--ide`
+et `--no-ide` règlent les cases présélectionnées. Une cible ou architecture
+explicite évite seulement le premier menu ; `--non-interactive` applique tous
+les choix fournis sans ouvrir de menu. `--ide-only` ne passe pas par le
+sélecteur de cible.
 
 Exemple reproductible si les dépendances sont déjà présentes :
 
@@ -94,8 +144,26 @@ Exemple reproductible si les dépendances sont déjà présentes :
 cmake --build build-cpu --parallel 2
 ```
 
+Exemple de configuration native Linux ARM64 avec un SDK extrait contenant le
+compilateur et son sysroot :
+
+```bash
+./config.sh --target native --arch aarch64 --toolchain-root ./sdk \
+  --fetch-deps --build-dir build-native-aarch64 --no-ide \
+  --non-interactive --skip-system-deps
+cmake --build build-native-aarch64 --parallel 2
+```
+
+Les détails des SDK et du cache de sources Lua/SQLite sont dans le
+[guide de compilation des cibles](../../firmware/README.md).
+
 | Option du script | Effet |
 | --- | --- |
+| `--target native\|bios\|uefi\|baremetal` | Programme pour l'OS hôte ou firmware autonome ; BIOS/UEFI sur PC x86_64 |
+| `--arch host\|x86_64\|aarch64\|riscv64` | Architecture du programme ; `host` suit le compilateur local |
+| `--board pc\|virt\|rpi3\|rpi4\|rpi5` | BSP du firmware ; ne remplace pas une validation physique de la carte |
+| `--print-targets` | Affiche le tableau des cibles sans effet de compilation |
+| `--toolchain-root DIR`, `--sources-dir DIR`, `--fetch-deps` | SDK croisé et sources Lua/SQLite des profils croisés |
 | `--gui SFML\|QT\|GTK\|WEB\|NONE` | Sélection de l'interface, indépendante du runtime de calcul |
 | `--enable FEATURE` / `--disable FEATURE` | Valeur explicite d'une option CMake |
 | `--amp` / `--no-amp` | Active / désactive `ENABLE_AMP` |
@@ -113,7 +181,7 @@ remplacent pas les flags `--enable` / `--disable` du script.
 
 ### macOS
 
-Avec Homebrew, installez CMake et Lua, puis configurez le profil headless
+Avec Homebrew, installez CMake, SQLite 3.24+ et Lua, puis configurez le profil headless
 ci-dessus. OpenMP nécessite généralement `libomp` ; utilisez
 `-DENABLE_OPENMP=OFF` si vous n'en disposez pas. Le dispatch SIMD est protégé
 par l'architecture de compilation : un hôte ARM n'exécute pas des instructions
@@ -147,7 +215,7 @@ installez les dépendances de compilation du preset :
 ```python
 !nvidia-smi
 !apt-get update -qq
-!apt-get install -y ninja-build build-essential pkg-config liblua5.3-dev liblz4-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
+!apt-get install -y ninja-build build-essential pkg-config liblua5.3-dev libsqlite3-dev liblz4-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
 %cd /content/tensor-2
 !cmake --preset colab-cuda
 !cmake --build --preset build-colab-cuda
@@ -176,8 +244,10 @@ Ces valeurs sont des **arguments à ajouter à la commande `cmake -S ... -B ...`
 | `-DENABLE_AMP=ON` | Compile le support d'autocast, activé par défaut |
 | `-DENABLE_MPI=ON` | Compile DDP, bibliothèque MPI requise |
 | `-DMIMIR_ENABLE_TESTS=ON` | Active les cibles de tests |
+| `-DMIMIR_BUILD_CLI=OFF` | Compile la bibliothèque sans `mimir` ni `mimir_cpu_info` |
+| `-DBUILD_SHARED_LIBS=ON` | Produit `mimir_core` comme bibliothèque partagée ; statique par défaut |
 | `-DBUILD_EXAMPLES=ON` | Ajoute les exécutables d'exemple |
-| `-DBUILD_MIMIR_STATIC=ON` | Tente un binaire Linux statique ; versions statiques des dépendances requises |
+| `-DBUILD_MIMIR_STATIC=ON` | Binaire CLI Linux statique CPU, sans interface ni FFmpeg ; Lua et SQLite statiques requis |
 
 Le CPU choisit les kernels disponibles à l'exécution après détection des
 capacités et du support des registres par l'OS : scalaire, SSE2, AVX/256,
@@ -198,6 +268,30 @@ et le diagnostic de la sélection.
 | Cache ou générateur incompatible | Utiliser un nouveau dossier de build et vérifier le chemin du binaire produit |
 | Aucun test trouvé | Reconfigurer avec `MIMIR_ENABLE_TESTS=ON`, puis compiler les tests |
 
+En cas d’arrêt Ninja, lire la première commande `FAILED` et son diagnostic.
+La dernière ligne `Building CXX object` peut concerner un autre fichier encore
+en compilation. Pour un test autonome utilisant `RuntimeAllocator`, les
+implémentations CPU de détection et de dispatch SIMD doivent aussi être liées ;
+le test `RuntimeTest.ReusableScratch` déclare ces dépendances dans
+[Tests/CMakeLists.txt](https://github.com/Troperlion/mimir-framework/blob/develop/Tests/CMakeLists.txt).
+
+Si Ninja 1.13.2 affiche `premature end of file; recovering` puis recompile tout
+à chaque appel, son journal de dépendances peut rester corrompu : le
+[correctif amont #2764](https://github.com/ninja-build/ninja/pull/2764) décrit ce
+défaut de récupération. Une fois toute compilation terminée, sauvegarder puis
+supprimer uniquement ce cache permet de le régénérer :
+
+```bash
+cp build/.ninja_deps build/.ninja_deps.backup
+rm build/.ninja_deps
+cmake --build build --parallel 6
+cmake --build build --parallel 6
+```
+
+Le premier appel reconstruit les dépendances ; le second doit annoncer
+`no work to do` si les sources sont inchangées. Ce nettoyage conserve les
+sources, les configurations et les checkpoints.
+
 Avant un déploiement, conservez la version, le profil CMake, les dépendances,
 la configuration et les résultats des tests du modèle et du backend utilisés.
 La [validation de version](Contributing-08-Release-Validation) décrit
@@ -207,4 +301,5 @@ les contrôles de livraison.
 
 - [Première exécution](Getting-Started-01-Quick-Start)
 - [CLI et arguments des scripts](Getting-Started-03-CLI)
+- [Bibliothèque C++ et intégration CMake](Getting-Started-07-Library)
 - [Compilation, AMP et DDP](Tuto-16-Tuto-Compilation-Portabilite-AMP-DDP)

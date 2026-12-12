@@ -31,13 +31,13 @@ Guide utilisateur associé : [docs/05-Advanced/05-GPU-Acceleration.md](Advanced-
 
 - [1) Interface commune (AbstractRuntime)](#1-interface-commune-abstractruntime)
 - [2) RuntimeConfig — paramètres et parsing](#2-runtimeconfig--paramètres-et-parsing)
-- [3) CudaRuntime — implémentation](#3-cudaruntime-implémentation)
+- [3) CudaRuntime — implémentation](#3-cudaruntime--implémentation)
 - [4) Fast-paths détaillés](#4-fast-paths-détaillés)
-- [5) ROCm Runtime — différences avec CUDA](#5-rocm-runtime-différences-avec-cuda)
+- [5) ROCm Runtime — différences avec CUDA](#5-rocm-runtime--différences-avec-cuda)
 - [6) Vulkan Runtime — kernels compute réels (SPIR-V)](#6-vulkan-runtime--kernels-compute-réels-spir-v)
 - [7) Invariants et gotchas](#7-invariants-et-gotchas)
 - [8) Ajouter un nouveau fast-path GPU](#8-ajouter-un-nouveau-fast-path-gpu)
-- [OpenCL et Vulkan : kernels de référence partagés](#opencl-et-vulkan-kernels-de-référence-partagés)
+- [OpenCL et Vulkan : kernels de référence partagés](#opencl-et-vulkan--kernels-de-référence-partagés)
 - [Opérations Primer et séquences causales](#opérations-primer-et-séquences-causales)
 - [Fusion native des chaînes pointwise](#fusion-native-des-chaînes-pointwise)
 - [Validation de la fusion au 28 octobre 2026](#validation-de-la-fusion-au-28-octobre-2026)
@@ -207,12 +207,18 @@ Shaders associés (compilés au build):
 
 Pipeline technique:
 
-1. CMake compile les `.comp` en `.spv` via `glslangValidator`.
-2. Les `.spv` sont produits dans le dossier `shaders` du build ; le runtime cherche aussi les emplacements compatibles tels que `bin/shaders`.
+1. CMake compile les `.comp` en `.spv` via `glslangValidator`. `mimir_core` dépend de la cible `mimir_shaders`, y compris lorsqu'un client SDK ou un test est compilé sans l'exécutable `mimir`.
+2. Les `.spv` sont produits dans le dossier `shaders` du build. `MIMIR_VULKAN_SHADER_DIR` permet un dossier explicite ; sous Linux, le runtime cherche ensuite près de l'exécutable et de son parent avant les anciens chemins relatifs au répertoire courant. `MIMIR_VULKAN_LINEAR_SPV` garde la priorité pour Linear.
 3. `VulkanCompute.hpp` charge les SPIR-V, crée pipeline/layout/descriptor pool.
 4. `VulkanRuntime::forwardLayer` route les layers compatibles vers ces kernels.
 5. Les autres opérations et le backward passent par `PortableRuntime`, décrit ci-dessous.
 6. En cas d'indisponibilité shader/device, le runtime retourne `false` et le routeur propose l'opération au backend suivant.
+
+`RuntimeTest.VulkanShaderPaths` vérifie les onze fichiers, les remplacements
+explicites et les anciens chemins. Sous Linux, `RuntimeTest.VULKANNativeOps`
+s'exécute depuis un dossier vide : une validation ne doit pas dépendre du
+répertoire du dépôt. Ce test exige la parité GPU native et échoue si un shader
+manque ; l'initialisation du device seule ne suffit pas.
 
 ---
 
@@ -301,6 +307,26 @@ staging. La couverture numérique ne garantit pas des performances supérieures
 au CPU. Le staging des tenseurs et l'accumulation des
 gradients de paramètres retournés restent sur l'hôte. Les calculs forward et
 backward ne sont pas remplacés par un appel arithmétique CPU caché.
+
+### Durée de vie du cache de staging
+
+La table locale au thread conserve une référence faible au périphérique.
+`PortableRuntime` et les scopes de calcul actifs en gardent les références
+fortes ; le chemin matriciel spécialisé Vulkan conserve aussi sa référence
+tant que son `ComputeEngine` existe. Les buffers et pipelines restent donc
+réutilisés entre les appels d'un runtime vivant. Le dernier propriétaire
+libère le périphérique pendant sa fermeture, avant la destruction du stockage
+local au thread et des ressources internes du pilote.
+
+Les périphériques portables d'optimiseurs et de pertes appartiennent également
+au runtime. Leurs caches par backend/device sont protégés séparément pendant
+les calculs et sont libérés avec lui, sans cache GPU propriétaire dans le
+stockage local au thread.
+
+`PortableWorkBudget` vérifie que le cache seul ne prolonge pas cette durée de
+vie. Les tests de parité ferment explicitement le runtime et vérifient qu'il
+ne reste ni allocation de staging, ni commande en attente, ni périphérique
+détenu par le cache avant d'imprimer `GPU_NATIVE_PARITY_COMPLETE`.
 
 ### Sources et génération
 
