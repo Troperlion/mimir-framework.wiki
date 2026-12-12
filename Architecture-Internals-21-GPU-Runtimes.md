@@ -31,6 +31,7 @@ Guide utilisateur associé : [docs/05-Advanced/05-GPU-Acceleration.md](Advanced-
 
 - [1) Interface commune (AbstractRuntime)](#1-interface-commune-abstractruntime)
 - [2) RuntimeConfig — paramètres et parsing](#2-runtimeconfig--paramètres-et-parsing)
+- [Fournisseurs GPU statiques bare metal](#fournisseurs-gpu-statiques-bare-metal)
 - [3) CudaRuntime — implémentation](#3-cudaruntime--implémentation)
 - [4) Fast-paths détaillés](#4-fast-paths-détaillés)
 - [5) ROCm Runtime — différences avec CUDA](#5-rocm-runtime--différences-avec-cuda)
@@ -341,7 +342,7 @@ CPU. Pour régénérer les fichiers, il faut Python 3, `glslangValidator` et
 `spirv-val` :
 
 ```bash
-python3 scripts/dev/generate_portable_reference.py
+python3 scripts/python/dev/generate_portable_reference.py
 ```
 
 Cette génération a été exécutée lors de l'implémentation. Les builds ordinaires
@@ -399,7 +400,7 @@ automatiquement une architecture Primer dans les modèles existants.
 
 Les calculs CPU sont dans `cpu/PrimerKernels.hpp`. Les algorithmes device sont
 définis dans `cuda/CudaPrimerOps.cuh`, puis traduits en OpenCL/SPIR-V par
-`scripts/dev/generate_portable_reference.py`. `portable/PortablePrimerOps.hpp`
+`scripts/python/dev/generate_portable_reference.py`. `portable/PortablePrimerOps.hpp`
 prépare les appels et publie les résultats seulement après validation complète.
 Les kernels attribuent chaque sortie ou gradient d'entrée à une invocation,
 sans atomique flottante. Le backward de `ReduceProd` recalcule le produit des
@@ -440,7 +441,7 @@ comparaisons adaptées au FP32, y compris pour les très petites valeurs.
 
 Lors de l'intégration du 8 novembre 2026, les 11 tests CPU ciblés et les trois
 tests Vulkan `VULKANNativeOps`, `VulkanCausalSequence` et `VulkanPrimerOps` passent.
-Le scénario `scripts/tests/test_primer_ops.lua` passe aussi via `run_mimir.sh`,
+Le scénario `scripts/lua/tests/test_primer_ops.lua` passe aussi via `run_mimir.sh`,
 avec backward, mise à jour des poids et rechargement du checkpoint. Ces résultats
 ne valident ni les performances, ni une exécution OpenCL/CUDA/ROCm de ces types.
 
@@ -535,3 +536,30 @@ indisponible donne le code de skip `77` ; ce résultat ne vaut pas validation
 matérielle. Les tests `RuntimeTest.GpuFusionPacking`,
 `PlannerTest.FusionCalibration` et `PlannerTest.ExecutionPolicy` couvrent les
 budgets, les décisions, l’isolation, l’invalidation et les choix CPU.
+
+## Fournisseurs GPU statiques bare metal
+
+Les images autonomes peuvent lier des runtimes matériels fournis par le
+développeur, sans activer les branches des SDK GPU de l'OS. Chaque API choisie
+utilise `MIMIR_BAREMETAL_DRIVER_<API>_LIBRARIES` pour ses archives absolues `.a`,
+liées uniquement à `mimir_core_static`.
+
+Le [contrat des fournisseurs](https://github.com/Troperlion/mimir-framework/blob/develop/src/runtimes/baremetal/README.md) expose
+une factory à liaison C par API, `mimir_baremetal_<api>_runtime_v1`, retournant
+un `AbstractRuntime*` appartenant au fournisseur. La même architecture, le même
+checkout et une ABI C++17 compatible sont requis. Une archive SDK OS arbitraire
+ne fournit pas à elle seule les services matériels du BSP.
+
+Le pont initialise le runtime et l'intègre aux emplacements GPU vides du
+`RuntimeRouter`. Les méthodes `Model::initialize*ComputeEngine` et
+`Model::has*Compute` reflètent l'état réel du fournisseur. Les capacités et
+opérations proviennent de son implémentation ; une factory absente provoque
+une erreur de liaison, tandis qu'une initialisation échouée conserve le repli
+normal. Les variables `MIMIR_DISABLE_<API>` restent applicables.
+
+Le [guide utilisateur bare metal](Getting-Started-08-Baremetal)
+décrit la saisie des archives, les vérifications ELF/symboles/SHA256 et les
+limites des services PCI du BSP PC. Le test
+`firmware/tests/test_static_drivers.py` exerce liaison, `Model` et dispatch
+avec un fournisseur de test explicitement simulé ; il ne valide aucun GPU
+physique ni aucune bibliothèque matérielle du développeur.
